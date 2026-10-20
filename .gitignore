@@ -1,4 +1,1 @@
-debug/
-release/
-.vscode/
-test/build/
+build/
