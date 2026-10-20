@@ -1,7 +1,7 @@
 #include "InputParser.hpp"
 #include <algorithm>
 
-InputParser::InputParser(int &argc, char **argv)
+InputParser::InputParser(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i)
         this->tokens.push_back(std::string(argv[i]));
@@ -20,9 +20,4 @@ const std::string &InputParser::getCmdOption(const std::string &option) const
 bool InputParser::cmdOptionExists(const std::string &option) const
 {
     return std::find(this->tokens.begin(), this->tokens.end(), option) != this->tokens.end();
-}
-
-std::string InputParser::getLast() const
-{
-    return this->tokens.back();
 }

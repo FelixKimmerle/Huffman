@@ -1,33 +1,43 @@
 #pragma once
-#include <vector>
+#include <cstddef>
+#include <optional>
 #include <string>
 
-#define SET_BIT(where, bit_number) ((where) |= 1 << (bit_number))
-#define RESET_BIT(where, bit_number) ((where) &= ~(1 << (bit_number)))
-#define FLIP_BIT(where, bit_number) ((where) ^= 1 << (bit_number))
-#define GET_BIT_VALUE(where, bit_number) (((where) & (1 << (bit_number))) >> bit_number)
-
+// A growable sequence of bits, stored MSB first.
 class Packet
 {
   public:
-    Packet();
-    void AddBit(bool Value);
-    void AddByte(char Value);
-    void Flush();
-    void Unflush();
-    void WriteToFile(std::string file);
-    void ReadFromFile(std::string file);
-    bool GetBit(unsigned int ppos)const;
-    char GetByte(unsigned int ppos);
-    void print();
-    unsigned int GetSize();
-    std::string GetString();
-    void LoadFromString(std::string *str);
-    void Compress()const;
-    void Decompress();
+    void Reserve(std::size_t bits) { data.reserve((bits + 7) / 8); }
+
+    void AddBit(bool value)
+    {
+        if (bitCount % 8 == 0)
+        {
+            data.push_back(0);
+        }
+        if (value)
+        {
+            data.back() |= static_cast<char>(0x80 >> (bitCount % 8));
+        }
+        bitCount++;
+    }
+
+    bool GetBit(std::size_t index) const
+    {
+        return (static_cast<unsigned char>(data[index / 8]) >> (7 - index % 8)) & 1;
+    }
+
+    // Reads the 8 bits starting at index as a byte, least significant bit first
+    unsigned char GetByte(std::size_t index) const;
+
+    std::size_t GetSize() const { return bitCount; }
+
+    // Serialized format: one byte with the number of used bits in the last
+    // data byte (0 means the last byte is padding only), followed by the data.
+    std::string ToString() const;
+    static std::optional<Packet> FromString(const std::string &str);
 
   private:
-    char current;
-    unsigned char pos;
-    std::string Data;
+    std::string data;
+    std::size_t bitCount = 0;
 };

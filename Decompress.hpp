@@ -1,5 +1,7 @@
 #pragma once
+#include <optional>
 #include <string>
 #include "Packet.hpp"
-std::string * DecompressFile(const std::string &file);
-std::string * Decompress(Packet * str);
+
+// Returns std::nullopt if the packet is not valid compressed data
+std::optional<std::string> Decompress(const Packet &packet);

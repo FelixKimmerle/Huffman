@@ -1,81 +1,67 @@
 #include "Decompress.hpp"
-#include "LightNode.hpp"
-#include "Packet.hpp"
+#include "Node.hpp"
 
-LightNode *read(Packet *packet, unsigned int *pos)
+namespace
 {
-    if (!packet->GetBit(*pos))
+// With at most 256 leaves no valid tree is deeper than this. Limiting the
+// depth also protects against stack overflows on malformed input.
+constexpr int MaxDepth = 256;
+
+std::unique_ptr<Node> ReadTree(const Packet &packet, std::size_t &pos, int depth)
+{
+    if (pos >= packet.GetSize() || depth > MaxDepth)
     {
-        (*pos)++;
-        LightNode *root = new LightNode('$');
-        root->right = read(packet, pos);
-        root->left = read(packet, pos);
-        return root;
+        return nullptr;
     }
-    else
+    auto node = std::make_unique<Node>();
+    if (packet.GetBit(pos++))
     {
-        (*pos)++;
-        char ch = packet->GetByte(*pos);
-        (*pos) += 8;
-        LightNode *a = new LightNode(ch);
-        return a;
+        if (pos + 8 > packet.GetSize())
+        {
+            return nullptr;
+        }
+        node->symbol = packet.GetByte(pos);
+        pos += 8;
+        return node;
     }
-}
-
-LightNode *ReadTree(Packet *packet, unsigned int *size)
-{
-    unsigned int pos = 0;
-    LightNode *res = read(packet, &pos);
-    (*size) = pos;
-    return res;
-}
-
-std::string *decode(Packet *packet, LightNode *tree, unsigned int startpos)
-{
-    LightNode *curr = tree;
-    std::string *output = new std::string;
-    unsigned int size = packet->GetSize();
-    for (unsigned int x = startpos; x < size; x++)
+    node->right = ReadTree(packet, pos, depth + 1);
+    node->left = node->right ? ReadTree(packet, pos, depth + 1) : nullptr;
+    if (!node->left)
     {
-        if (!packet->GetBit(x))
+        return nullptr;
+    }
+    return node;
+}
+} // namespace
+
+std::optional<std::string> Decompress(const Packet &packet)
+{
+    if (packet.GetSize() == 0)
+    {
+        return std::string();
+    }
+    std::size_t pos = 0;
+    std::unique_ptr<Node> root = ReadTree(packet, pos, 0);
+    if (!root || root->IsLeaf())
+    {
+        return std::nullopt;
+    }
+
+    std::string output;
+    const Node *node = root.get();
+    for (std::size_t size = packet.GetSize(); pos < size; pos++)
+    {
+        node = packet.GetBit(pos) ? node->right.get() : node->left.get();
+        if (node->IsLeaf())
         {
-            curr = curr->left;
-            if (curr->right == nullptr)
-            {
-                *output += curr->data;
-                curr = tree;
-            }
+            output.push_back(static_cast<char>(node->symbol));
+            node = root.get();
         }
-        else
-        {
-            curr = curr->right;
-            if (curr->left == nullptr)
-            {
-                *output += curr->data;
-                curr = tree;
-            }
-        }
+    }
+    // The data must end on a complete code
+    if (node != root.get())
+    {
+        return std::nullopt;
     }
     return output;
-}
-
-std::string *Decompress(Packet *packet)
-{
-    packet->Flush();
-    unsigned int *size = new unsigned int;
-    LightNode *root = ReadTree(packet, size);
-    std::string *ret = decode(packet, root, *size);
-    delete root;
-    delete size;
-    return ret;
-}
-std::string *DecompressFile(const std::string &file)
-{
-    Packet packet;
-    packet.ReadFromFile(file);
-    if (packet.GetSize() > 0)
-    {
-        return Decompress(&packet);
-    }
-    return new std::string("");
 }

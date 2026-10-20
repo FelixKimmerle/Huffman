@@ -1,149 +1,127 @@
 #include "Compress.hpp"
 #include "Node.hpp"
-#include "Packet.hpp"
-#include <map>
-#include <queue>
-#include <list>
-#include <fstream>
-#include <iostream>
+#include <algorithm>
+#include <array>
+#include <vector>
 
-void WriteTree(Node *node, Packet *packet)
+namespace
 {
-    if (node->right != nullptr)
+using Frequencies = std::array<std::size_t, 256>;
+using Code = std::vector<bool>;
+using CodeTable = std::array<Code, 256>;
+
+std::unique_ptr<Node> CreateTree(const Frequencies &freq)
+{
+    std::vector<std::unique_ptr<Node>> heap;
+    for (int symbol = 0; symbol < 256; symbol++)
     {
-        packet->AddBit(false);
-        WriteTree(node->right, packet);
-        WriteTree(node->left, packet);
+        if (freq[symbol] > 0)
+        {
+            auto leaf = std::make_unique<Node>();
+            leaf->symbol = static_cast<unsigned char>(symbol);
+            leaf->freq = freq[symbol];
+            heap.push_back(std::move(leaf));
+        }
     }
-    else
+    if (heap.size() == 1)
     {
-        packet->AddBit(true);
+        // A tree with a single leaf would give that symbol an empty code.
+        // Pair it with an unused dummy leaf so it gets a one-bit code.
+        auto dummy = std::make_unique<Node>();
+        dummy->symbol = static_cast<unsigned char>(heap.front()->symbol + 1);
+        heap.push_back(std::move(dummy));
+    }
+
+    // Min-heap on frequency. std::priority_queue can't move elements out,
+    // so the heap algorithms are used directly on the vector.
+    auto greater = [](const std::unique_ptr<Node> &l, const std::unique_ptr<Node> &r) {
+        return l->freq > r->freq;
+    };
+    auto popMin = [&]() {
+        std::pop_heap(heap.begin(), heap.end(), greater);
+        std::unique_ptr<Node> node = std::move(heap.back());
+        heap.pop_back();
+        return node;
+    };
+    std::make_heap(heap.begin(), heap.end(), greater);
+    while (heap.size() > 1)
+    {
+        auto parent = std::make_unique<Node>();
+        parent->left = popMin();
+        parent->right = popMin();
+        parent->freq = parent->left->freq + parent->right->freq;
+        heap.push_back(std::move(parent));
+        std::push_heap(heap.begin(), heap.end(), greater);
+    }
+    return std::move(heap.front());
+}
+
+// Left edges are 0, right edges are 1
+void CreateCodes(const Node &node, Code &prefix, CodeTable &table)
+{
+    if (node.IsLeaf())
+    {
+        table[node.symbol] = prefix;
+        return;
+    }
+    prefix.push_back(false);
+    CreateCodes(*node.left, prefix, table);
+    prefix.back() = true;
+    CreateCodes(*node.right, prefix, table);
+    prefix.pop_back();
+}
+
+// Pre-order: 0 for an inner node (right subtree first), 1 + 8 bit symbol for a leaf
+void WriteTree(const Node &node, Packet &packet)
+{
+    if (node.IsLeaf())
+    {
+        packet.AddBit(true);
         for (int i = 0; i < 8; i++)
         {
-            if ((node->data >> i) & 1)
-            {
-                packet->AddBit(true);
-            }
-            else
-            {
-                packet->AddBit(false);
-            }
+            packet.AddBit((node.symbol >> i) & 1);
         }
+        return;
     }
+    packet.AddBit(false);
+    WriteTree(*node.right, packet);
+    WriteTree(*node.left, packet);
 }
+} // namespace
 
-struct compare
+Packet Compress(const std::string &text)
 {
-
-    bool operator()(Node *l, Node *r)
-
+    Packet packet;
+    if (text.empty())
     {
-        return (l->freq > r->freq);
+        return packet;
     }
-};
 
-Node *CreateTree(std::map<char, Node *> &Counter)
-{
-    std::priority_queue<Node *, std::vector<Node *>, compare> Heap;
-    Node *left, *right, *top;
-    for (auto x = Counter.begin(); x != Counter.end(); x++)
+    Frequencies freq{};
+    for (unsigned char c : text)
     {
-        Heap.push(x->second);
+        freq[c]++;
     }
-    while (Heap.size() != 1)
+    std::unique_ptr<Node> root = CreateTree(freq);
+    CodeTable table;
+    Code prefix;
+    CreateCodes(*root, prefix, table);
+
+    // The tree takes at most 10 bits per leaf
+    std::size_t bits = 256 * 10;
+    for (int symbol = 0; symbol < 256; symbol++)
     {
-        left = Heap.top();
-        Heap.pop();
-        right = Heap.top();
-        Heap.pop();
-
-        top = new Node((char)0, left->freq + right->freq);
-        top->left = left;
-        top->left->bit = false;
-        top->left->parent = top;
-
-        top->right = right;
-        top->right->bit = true;
-        top->right->parent = top;
-        Heap.push(top);
+        bits += freq[symbol] * table[symbol].size();
     }
-    return Heap.top();
-}
+    packet.Reserve(bits);
 
-void encode(const std::string *str, std::map<char, std::list<bool>> *table, Packet *packet)
-{
-    for (auto x = str->begin(); x != str->end(); x++)
+    WriteTree(*root, packet);
+    for (unsigned char c : text)
     {
-        std::list<bool> a = (*table)[*x];
-        for (auto i = a.begin(); i != a.end(); i++)
+        for (bool bit : table[c])
         {
-            packet->AddBit(*i);
+            packet.AddBit(bit);
         }
     }
-}
-
-Packet *CompressIntern(const std::string *text)
-{
-    std::map<char, Node *> CounterHeap;
-    {
-        std::map<char, unsigned int> Counter;
-        for (auto x = text->begin(); x != text->end(); x++)
-        {
-            Counter[*x]++;
-        }
-
-        for (auto x = Counter.begin(); x != Counter.end(); x++)
-        {
-            CounterHeap[x->first] = new Node(x->first, x->second);
-        }
-    }
-    Node *root = CreateTree(CounterHeap);
-    Packet *packet = new Packet;
-    WriteTree(root, packet);
-    std::map<char, std::list<bool>> Table;
-    for (auto x = CounterHeap.begin(); x != CounterHeap.end(); x++)
-    {
-        std::list<bool> set;
-        Node *node = x->second;
-        while (node != nullptr)
-        {
-            if (node->parent != nullptr)
-            {
-                if (node->bit)
-                {
-                    set.push_front(true);
-                }
-                else
-                {
-                    set.push_front(false);
-                }
-            }
-            node = node->parent;
-        }
-        Table[x->first] = set;
-    }
-    encode(text, &Table, packet);
-    packet->Flush();
-    packet->Compress();
-    delete root;
     return packet;
 }
-
-Packet *CompressFile(const std::string &file)
-{
-    std::ifstream t(file);
-    std::string str;
-
-    t.seekg(0, std::ios::end);
-    str.reserve(t.tellg());
-    t.seekg(0, std::ios::beg);
-
-    str.assign((std::istreambuf_iterator<char>(t)),
-               std::istreambuf_iterator<char>());
-    return CompressIntern(&str);
-}
-Packet *Compress(const std::string &str)
-{
-    return CompressIntern(&str);
-}
-//Hallo
