@@ -4,15 +4,15 @@ A small, dependency-free file compressor in C++17 based on [Huffman coding](http
 
 ## Building
 
-Requirements: a C++17 compiler (GCC, Clang or MSVC) and CMake ≥ 3.14.
+The build system is [nobcpp](https://github.com/FelixKimmerle/nobcpp), a single header in this repository. You only need a C++20
+compiler (the compressor itself is C++17).
 
 ```bash
-cmake -S . -B build
-cmake --build build
+c++ -std=c++20 -o nobcpp nobcpp.cpp   # once, it rebuilds itself afterwards
+./nobcpp release                      # builds build/release/Huffman
 ```
 
-This builds the `Huffman` executable in `build/` (Release by default; pass `-DCMAKE_BUILD_TYPE=Debug` for a debug build).
-Set `-DHUFFMAN_BUILD_TESTS=OFF` to skip building the tests.
+Without `release` you get a debug build in `build/debug/`.
 
 ## Usage
 
@@ -26,9 +26,9 @@ Huffman (-c|-d) inputfile [-o outputfile]
 Examples:
 
 ```bash
-./build/Huffman -c notes.txt -o notes.huf
-./build/Huffman -d notes.huf -o notes.txt
-./build/Huffman -d notes.huf | less
+./build/release/Huffman -c notes.txt -o notes.huf
+./build/release/Huffman -d notes.huf -o notes.txt
+./build/release/Huffman -d notes.huf | less
 ```
 
 ## Tests
@@ -40,7 +40,7 @@ It also checks that files written by earlier versions still decompress and that 
 rejected without crashing.
 
 ```bash
-ctest --test-dir build --output-on-failure -V
+./nobcpp run roundtrip_test -- .
 ```
 
 ```
